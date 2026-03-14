@@ -9,6 +9,7 @@ private let pollIntervalRange: ClosedRange<Double> = 120 ... 3600
 struct UsageEnvelope: Decodable {
     let isValid: Bool?
     let message: String?
+    let planName: String?
     let subscription: UsageSubscription?
 }
 
@@ -205,6 +206,7 @@ extension String {
 @MainActor
 final class AppStore: NSObject, ObservableObject {
     @Published var subscription: UsageSubscription?
+    @Published var planName = "YesCode"
     @Published var apiKeyDraft = ""
     @Published var pollIntervalSeconds: Double = 300
     @Published var openLoginOnAuthFailure = true
@@ -269,7 +271,8 @@ final class AppStore: NSObject, ObservableObject {
     }
 
     var subscriptionName: String {
-        "YesCode"
+        let value = planName.trimmed
+        return value.isEmpty ? "YesCode" : value
     }
 
     func bootstrap() async {
@@ -370,6 +373,7 @@ final class AppStore: NSObject, ObservableObject {
         let normalizedAPIKey = apiKeyDraft.normalizedAPIKey
         guard !normalizedAPIKey.isEmpty else {
             subscription = nil
+            planName = "YesCode"
             errorMessage = "缺少 API 密钥。请先在设置中填写并保存。"
             lastFetchedAt = nil
             apiKeyStatus = "请直接填写 API 密钥并保存"
@@ -417,6 +421,8 @@ final class AppStore: NSObject, ObservableObject {
             }
 
             self.subscription = subscription
+            let planName = envelope.planName?.trimmed ?? ""
+            self.planName = planName.isEmpty ? "YesCode" : planName
             self.errorMessage = nil
             self.lastFetchedAt = Date()
             self.autoOpenedUsageForFailure = false
@@ -428,6 +434,7 @@ final class AppStore: NSObject, ObservableObject {
 
     private func handleInvalidSubscription(message: String, reason: RefreshReason) {
         subscription = nil
+        planName = "YesCode"
         lastFetchedAt = nil
         errorMessage = message
         if reason == .poll {
@@ -473,7 +480,7 @@ final class AppStore: NSObject, ObservableObject {
 
     private func shortCurrencyText(_ value: Double?) -> String {
         guard let value else { return "$--" }
-        return "$" + value.formatted(.number.grouping(.automatic).precision(.fractionLength(0 ... 1)))
+        return "$" + value.formatted(.number.grouping(.automatic).precision(.fractionLength(0)))
     }
 
     private func apiErrorMessage(from data: Data) -> String? {
