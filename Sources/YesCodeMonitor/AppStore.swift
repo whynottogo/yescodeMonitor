@@ -6,43 +6,33 @@ import Security
 private let appleInterfaceThemeChangedNotification = Notification.Name("AppleInterfaceThemeChangedNotification")
 private let pollIntervalRange: ClosedRange<Double> = 120 ... 3600
 
-struct ActiveSubscriptionsEnvelope: Decodable {
-    let code: Int?
+struct UsageEnvelope: Decodable {
+    let isValid: Bool?
     let message: String?
-    let data: [ActiveSubscription]?
+    let subscription: UsageSubscription?
 }
 
-struct SubscriptionGroup: Decodable {
-    let name: String?
-    let monthlyLimitUSD: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case monthlyLimitUSD = "monthly_limit_usd"
-    }
-}
-
-struct ActiveSubscription: Decodable {
-    let startsAt: String?
-    let expiresAt: String?
+struct UsageSubscription: Decodable {
+    let dailyLimitUSD: Double?
     let dailyUsageUSD: Double?
+    let weeklyLimitUSD: Double?
     let weeklyUsageUSD: Double?
+    let monthlyLimitUSD: Double?
     let monthlyUsageUSD: Double?
-    let updatedAt: String?
-    let group: SubscriptionGroup?
+    let expiresAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case startsAt = "starts_at"
-        case expiresAt = "expires_at"
+        case dailyLimitUSD = "daily_limit_usd"
         case dailyUsageUSD = "daily_usage_usd"
+        case weeklyLimitUSD = "weekly_limit_usd"
         case weeklyUsageUSD = "weekly_usage_usd"
+        case monthlyLimitUSD = "monthly_limit_usd"
         case monthlyUsageUSD = "monthly_usage_usd"
-        case updatedAt = "updated_at"
-        case group
+        case expiresAt = "expires_at"
     }
 
     var hasRequiredFields: Bool {
-        monthlyUsageUSD != nil && group?.monthlyLimitUSD != nil
+        monthlyUsageUSD != nil && monthlyLimitUSD != nil
     }
 }
 
@@ -104,9 +94,36 @@ struct ConfigStore {
 
 enum KeychainHelper {
     private static let service = "cloud.yescode.monitor"
-    private static let account = "authorization"
+    private static let apiKeyAccount = "api_key"
+    private static let legacyAuthorizationAccount = "authorization"
 
-    static func loadAuthorization() -> String {
+    static func loadAPIKey() -> String {
+        let currentValue = loadValue(for: apiKeyAccount).normalizedAPIKey
+        if !currentValue.isEmpty {
+            return currentValue
+        }
+
+        let legacyValue = loadValue(for: legacyAuthorizationAccount).normalizedAPIKey
+        guard !legacyValue.isEmpty else {
+            return ""
+        }
+
+        saveAPIKey(legacyValue)
+        deleteValue(for: legacyAuthorizationAccount)
+        return legacyValue
+    }
+
+    static func saveAPIKey(_ value: String) {
+        saveValue(value.normalizedAPIKey, for: apiKeyAccount)
+        deleteValue(for: legacyAuthorizationAccount)
+    }
+
+    static func clearAPIKey() {
+        deleteValue(for: apiKeyAccount)
+        deleteValue(for: legacyAuthorizationAccount)
+    }
+
+    private static func loadValue(for account: String) -> String {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -125,7 +142,7 @@ enum KeychainHelper {
         return value
     }
 
-    static func saveAuthorization(_ value: String) {
+    private static func saveValue(_ value: String, for account: String) {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -145,7 +162,7 @@ enum KeychainHelper {
         }
     }
 
-    static func clearAuthorization() {
+    private static func deleteValue(for account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -167,12 +184,28 @@ extension String {
     var trimmed: String {
         trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    var normalizedAPIKey: String {
+        let value = trimmed
+        guard !value.isEmpty else { return "" }
+
+        let parts = value.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        guard let prefix = parts.first else {
+            return value
+        }
+
+        if String(prefix).caseInsensitiveCompare("bearer") == .orderedSame {
+            return parts.count == 2 ? String(parts[1]).trimmed : ""
+        }
+
+        return value
+    }
 }
 
 @MainActor
 final class AppStore: NSObject, ObservableObject {
-    @Published var subscription: ActiveSubscription?
-    @Published var authorizationDraft = ""
+    @Published var subscription: UsageSubscription?
+    @Published var apiKeyDraft = ""
     @Published var pollIntervalSeconds: Double = 300
     @Published var openLoginOnAuthFailure = true
     @Published var showBalanceInMenuBar = false
@@ -182,17 +215,14 @@ final class AppStore: NSObject, ObservableObject {
     @Published var isFetching = false
     @Published var errorMessage: String?
     @Published var lastFetchedAt: Date?
-    @Published var authSourceLabel = "未设置"
-    @Published var captureStatus = "等待捕获 authorization 请求头"
+    @Published var apiKeyStatus = "请直接填写 API 密钥并保存"
 
-    private let activeURL = URL(string: "https://api.yescode.cloud/api/v1/subscriptions/active?timezone=Asia%2FShanghai")!
+    private let usageAPIURL = URL(string: "http://api.yescode.cloud/v1/usage")!
     private let usagePageURL = URL(string: "https://api.yescode.cloud/usage")!
-    private let browserCaptureServerPort: UInt16 = 43828
     private let configStore = ConfigStore()
     private let calendar = Calendar(identifier: .gregorian)
     private var pollTask: Task<Void, Never>?
     private var autoOpenedUsageForFailure = false
-    private var browserCaptureServer: BrowserCaptureServer?
     private var consecutivePollFailureCount = 0
 
     override init() {
@@ -216,7 +246,7 @@ final class AppStore: NSObject, ObservableObject {
         if subscription != nil {
             return "chart.line.uptrend.xyaxis"
         }
-        if authorizationDraft.trimmed.isEmpty {
+        if apiKeyDraft.normalizedAPIKey.isEmpty {
             return "key.horizontal"
         }
         return "waveform.path.ecg"
@@ -231,7 +261,7 @@ final class AppStore: NSObject, ObservableObject {
     }
 
     var remainingBalance: Double? {
-        guard let limit = subscription?.group?.monthlyLimitUSD,
+        guard let limit = subscription?.monthlyLimitUSD,
               let spent = subscription?.monthlyUsageUSD else {
             return nil
         }
@@ -239,7 +269,7 @@ final class AppStore: NSObject, ObservableObject {
     }
 
     var subscriptionName: String {
-        subscription?.group?.name ?? "YesCode"
+        "YesCode"
     }
 
     func bootstrap() async {
@@ -249,17 +279,15 @@ final class AppStore: NSObject, ObservableObject {
         showBalanceInMenuBar = config.showBalanceInMenuBar
         pollWindowStart = dateForMinutes(config.pollWindowStartMinutes)
         pollWindowEnd = dateForMinutes(config.pollWindowEndMinutes)
-        authorizationDraft = KeychainHelper.loadAuthorization()
-        authSourceLabel = authorizationDraft.trimmed.isEmpty ? "未设置" : "已保存"
-        captureStatus = authorizationDraft.trimmed.isEmpty
-            ? "浏览器扩展桥接启动中..."
-            : "正在使用已保存的 authorization"
-        startBrowserCaptureServer()
+        apiKeyDraft = KeychainHelper.loadAPIKey()
+        apiKeyStatus = apiKeyDraft.isEmpty
+            ? "请直接填写 API 密钥并保存"
+            : "正在使用已保存的 API 密钥"
         restartPolling()
         if shouldRunAutomaticPolling(at: Date()) {
             await refresh(reason: .startup)
-        } else {
-            captureStatus = "当前不在轮询时段内，等待手动刷新或进入轮询时段。"
+        } else if !apiKeyDraft.isEmpty {
+            apiKeyStatus = "当前不在轮询时段内，等待手动刷新或进入轮询时段。"
         }
     }
 
@@ -269,17 +297,15 @@ final class AppStore: NSObject, ObservableObject {
     }
 
     func saveSettings() async {
-        let trimmedToken = authorizationDraft.trimmed
-        authorizationDraft = trimmedToken
+        let normalizedAPIKey = apiKeyDraft.normalizedAPIKey
+        apiKeyDraft = normalizedAPIKey
 
-        if trimmedToken.isEmpty {
-            KeychainHelper.clearAuthorization()
-            authSourceLabel = "已清空"
-            captureStatus = "authorization 已清空"
+        if normalizedAPIKey.isEmpty {
+            KeychainHelper.clearAPIKey()
+            apiKeyStatus = "API 密钥已清空"
         } else {
-            KeychainHelper.saveAuthorization(trimmedToken)
-            authSourceLabel = "手动填写"
-            captureStatus = "正在使用手动填写的 authorization"
+            KeychainHelper.saveAPIKey(normalizedAPIKey)
+            apiKeyStatus = "正在使用已保存的 API 密钥"
         }
 
         pollIntervalSeconds = pollIntervalSeconds.clamped(to: pollIntervalRange)
@@ -308,18 +334,6 @@ final class AppStore: NSObject, ObservableObject {
         NSWorkspace.shared.open(usagePageURL)
     }
 
-    func openExtensionFolder() {
-        if let extensionURL = Bundle.main.resourceURL?.appendingPathComponent("browser-extension", isDirectory: true),
-           FileManager.default.fileExists(atPath: extensionURL.path) {
-            NSWorkspace.shared.open(extensionURL)
-            return
-        }
-
-        let fallbackURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent("browser-extension", isDirectory: true)
-        NSWorkspace.shared.open(fallbackURL)
-    }
-
     private func saveConfig() {
         configStore.save(
             AppConfig(
@@ -330,41 +344,6 @@ final class AppStore: NSObject, ObservableObject {
                 pollWindowEndMinutes: minutesSinceMidnight(for: pollWindowEnd)
             )
         )
-    }
-
-    private func startBrowserCaptureServer() {
-        guard browserCaptureServer == nil else { return }
-        browserCaptureServer = BrowserCaptureServer(
-            port: browserCaptureServerPort,
-            onAuthorizationCaptured: { [weak self] payload in
-                guard let self else { return }
-                guard self.matchesCaptureRequest(payload.requestURL, expected: self.activeURL) else { return }
-                let trimmedToken = payload.authorization.trimmed
-                guard !trimmedToken.isEmpty else { return }
-                self.authorizationDraft = trimmedToken
-                KeychainHelper.saveAuthorization(trimmedToken)
-                self.authSourceLabel = "浏览器扩展"
-                self.captureStatus = "已从浏览器扩展捕获 authorization"
-                self.autoOpenedUsageForFailure = false
-                Task {
-                    await self.refresh(reason: .manual)
-                }
-            },
-            onStatusChanged: { [weak self] status in
-                self?.captureStatus = status
-            }
-        )
-        browserCaptureServer?.start()
-    }
-
-    private func matchesCaptureRequest(_ requestURL: String?, expected: URL) -> Bool {
-        guard let requestURL,
-              let capturedURL = URL(string: requestURL) else {
-            return false
-        }
-        return capturedURL.scheme == expected.scheme
-            && capturedURL.host == expected.host
-            && capturedURL.path == expected.path
     }
 
     private func restartPolling() {
@@ -388,14 +367,12 @@ final class AppStore: NSObject, ObservableObject {
     private func refresh(reason: RefreshReason) async {
         guard !isFetching else { return }
 
-        let trimmedToken = authorizationDraft.trimmed
-        guard !trimmedToken.isEmpty else {
+        let normalizedAPIKey = apiKeyDraft.normalizedAPIKey
+        guard !normalizedAPIKey.isEmpty else {
             subscription = nil
-            errorMessage = "缺少 authorization。请先在 usage 页面登录并捕获，或手动粘贴 Bearer token。"
+            errorMessage = "缺少 API 密钥。请先在设置中填写并保存。"
             lastFetchedAt = nil
-            if authSourceLabel != "浏览器扩展" {
-                captureStatus = "还没有 authorization。请先安装扩展，然后点击“浏览器”打开 usage 页面。"
-            }
+            apiKeyStatus = "请直接填写 API 密钥并保存"
             maybeOpenUsageForAuthFailure()
             return
         }
@@ -404,36 +381,36 @@ final class AppStore: NSObject, ObservableObject {
         defer { isFetching = false }
 
         do {
-            var request = URLRequest(url: activeURL)
-            request.setValue(trimmedToken, forHTTPHeaderField: "authorization")
+            var request = URLRequest(url: usageAPIURL)
+            request.setValue("bearer \(normalizedAPIKey)", forHTTPHeaderField: "authorization")
             request.timeoutInterval = 20
 
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else {
-                handleInvalidSubscription(message: "active 接口返回了无法识别的响应。", reason: reason)
+                handleInvalidSubscription(message: "usage 接口返回了无法识别的响应。", reason: reason)
                 return
             }
 
             guard httpResponse.statusCode == 200 else {
                 handleInvalidSubscription(
-                    message: apiErrorMessage(from: data) ?? "active 接口请求失败（\(httpResponse.statusCode)）",
+                    message: apiErrorMessage(from: data) ?? "usage 接口请求失败（\(httpResponse.statusCode)）",
                     reason: reason
                 )
                 return
             }
 
-            let envelope = try JSONDecoder().decode(ActiveSubscriptionsEnvelope.self, from: data)
-            guard envelope.code == nil || envelope.code == 0 else {
+            let envelope = try JSONDecoder().decode(UsageEnvelope.self, from: data)
+            guard envelope.isValid != false else {
                 handleInvalidSubscription(
-                    message: envelope.message ?? "active 接口返回错误。",
+                    message: envelope.message ?? "usage 接口返回错误。",
                     reason: reason
                 )
                 return
             }
 
-            guard let subscription = envelope.data?.first, subscription.hasRequiredFields else {
+            guard let subscription = envelope.subscription, subscription.hasRequiredFields else {
                 handleInvalidSubscription(
-                    message: envelope.message ?? "active 接口没有返回可用订阅数据。",
+                    message: envelope.message ?? "usage 接口没有返回可用的 subscription 数据。",
                     reason: reason
                 )
                 return
@@ -453,16 +430,12 @@ final class AppStore: NSObject, ObservableObject {
         subscription = nil
         lastFetchedAt = nil
         errorMessage = message
-        if reason != .poll {
-            authSourceLabel = authorizationDraft.trimmed.isEmpty ? "未设置" : authSourceLabel
-        }
         if reason == .poll {
             consecutivePollFailureCount += 1
             if consecutivePollFailureCount > 5 {
-                authorizationDraft = ""
-                KeychainHelper.clearAuthorization()
-                authSourceLabel = "已清空"
-                captureStatus = "轮询连续报错超过 5 次，已自动清空 authorization。"
+                apiKeyDraft = ""
+                KeychainHelper.clearAPIKey()
+                apiKeyStatus = "轮询连续报错超过 5 次，已自动清空 API 密钥。"
                 consecutivePollFailureCount = 0
             }
         }

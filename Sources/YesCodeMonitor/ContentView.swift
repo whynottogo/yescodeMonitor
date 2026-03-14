@@ -108,9 +108,6 @@ struct ContentView: View {
     }
 
     private var displayUpdatedTime: String {
-        if let date = parseDate(store.subscription?.updatedAt) {
-            return formatDate(date)
-        }
         if let date = store.lastFetchedAt {
             return formatDate(date)
         }
@@ -145,40 +142,42 @@ struct ContentView: View {
             MetricCard(title: "本日消费", value: formatCurrency(store.subscription?.dailyUsageUSD), theme: theme)
             MetricCard(title: "本周消费", value: formatCurrency(store.subscription?.weeklyUsageUSD), theme: theme)
             MetricCard(title: "本月消费", value: formatCurrency(store.subscription?.monthlyUsageUSD), theme: theme)
-            MetricCard(title: "月额度", value: formatCurrency(store.subscription?.group?.monthlyLimitUSD), accent: true, theme: theme)
+            MetricCard(title: "月额度", value: formatCurrency(store.subscription?.monthlyLimitUSD), accent: true, theme: theme)
         }
     }
 
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("设置")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .textCase(.uppercase)
                         .foregroundStyle(theme.secondaryText)
-                    Text("浏览器扩展自动回填，也支持手动填写")
+                    Text("直接填写 API 密钥并保存，请求会自动带上 bearer 前缀")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundStyle(theme.secondaryText)
                 }
 
-                HStack(spacing: 8) {
-                    actionButton("扩展") { store.openExtensionFolder() }
-                    actionButton("浏览器") { store.openUsageInBrowser() }
-                    actionButton("退出") { store.quitApp() }
+                Spacer(minLength: 8)
+
+                Button("退出") {
+                    store.quitApp()
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("授权令牌")
+                Text("API 密钥")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(theme.primaryText)
 
-                TextEditor(text: $store.authorizationDraft)
+                TextField("请输入 API 密钥", text: $store.apiKeyDraft)
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .scrollContentBackground(.hidden)
+                    .textFieldStyle(.plain)
                     .padding(10)
-                    .frame(height: 84)
+                    .frame(height: 42)
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(theme.editorBackground)
@@ -188,10 +187,10 @@ struct ContentView: View {
                             .stroke(theme.editorBorder, lineWidth: 1)
                     )
 
-                Text("先安装一次 Chromium 扩展，再点击“浏览器”去打开 usage 页面。扩展会把 active 请求头里的 authorization 自动回传到本软件。")
+                Text("这里填写原始 API 密钥即可。应用会请求 `http://api.yescode.cloud/v1/usage`，并自动把请求头设置为 `authorization: bearer <API 密钥>`。")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(theme.secondaryText)
-                Text(store.captureStatus)
+                Text(store.apiKeyStatus)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(theme.captureText)
             }
@@ -244,10 +243,6 @@ struct ContentView: View {
                 .font(.system(size: 12, weight: .medium, design: .rounded))
                 .foregroundStyle(theme.primaryText)
 
-            Text("按钮说明：“扩展”会打开浏览器扩展目录；“浏览器”会用默认浏览器打开 `api.yescode.cloud/usage`。")
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(theme.secondaryText)
-
             Button("保存设置") {
                 Task { await store.saveSettings() }
             }
@@ -266,13 +261,6 @@ struct ContentView: View {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .stroke(theme.cardBorder, lineWidth: 1)
             )
-    }
-
-    private func actionButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
     }
 
     private func formatCurrency(_ value: Double?) -> String {

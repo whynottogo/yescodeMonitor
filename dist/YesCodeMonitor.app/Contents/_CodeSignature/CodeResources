@@ -3,33 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>files</key>
-	<dict>
-		<key>Resources/browser-extension/background.js</key>
-		<data>
-		MCLgjuO4DGHxef5Q7d9lm+v24wM=
-		</data>
-		<key>Resources/browser-extension/manifest.json</key>
-		<data>
-		NuC8iKhGwxbWf+aolZQCWvD4pjE=
-		</data>
-	</dict>
+	<dict/>
 	<key>files2</key>
-	<dict>
-		<key>Resources/browser-extension/background.js</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			TsfHOeuZACcQCapUkuu16fAxdHQbc9Xi55Zt3uux/D0=
-			</data>
-		</dict>
-		<key>Resources/browser-extension/manifest.json</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			eda5fOCZFElXSFTqGgBOKpAj0Zj7/5jsQ2eu10togko=
-			</data>
-		</dict>
-	</dict>
+	<dict/>
 	<key>rules</key>
 	<dict>
 		<key>^Resources/</key>

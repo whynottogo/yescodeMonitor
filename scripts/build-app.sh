@@ -10,7 +10,6 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 MODULE_CACHE_DIR="$BUILD_DIR/module-cache"
-EXTENSION_SOURCE_DIR="$ROOT_DIR/browser-extension"
 
 mkdir -p "$BUILD_DIR" "$DIST_DIR" "$MODULE_CACHE_DIR" "$MACOS_DIR" "$RESOURCES_DIR"
 
@@ -36,12 +35,10 @@ swiftc \
   -target arm64-apple-macos13.0 \
   -framework SwiftUI \
   -framework AppKit \
-  -framework Network \
   "$ROOT_DIR"/Sources/YesCodeMonitor/*.swift \
   -o "$MACOS_DIR/$APP_NAME"
 
 rm -rf "$RESOURCES_DIR/browser-extension"
-cp -R "$EXTENSION_SOURCE_DIR" "$RESOURCES_DIR/browser-extension"
 
 cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -68,6 +65,17 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
   <string>13.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>api.yescode.cloud</key>
+      <dict>
+        <key>NSExceptionAllowsInsecureHTTPLoads</key>
+        <true/>
+      </dict>
+    </dict>
+  </dict>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>
